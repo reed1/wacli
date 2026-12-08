@@ -103,7 +103,7 @@ A TCP connection whose peer disappears without sending a FIN — server restart,
 Recovery is per-client, and deliberately different:
 
 - **notifier** — exits 1, systemd restarts it 10s later, and it reconnects. Self-healing, no interaction.
-- **TUI** — exits `EXIT_DISCONNECTED` (75). `wacli tui` runs the TUI as a child process and treats only that code as "restart": it waits for a keypress or 10 minutes, whichever comes first, and re-runs. A server that is still unreachable makes the new run exit `75` too, so an unattended window retries every 10 minutes until it gets back in. Any other exit code falls through to `pause-if-error`, which holds the window open so the failure can be read. Restarting re-runs `get_entries`, so messages missed while the socket was dead come back.
+- **TUI** — exits `EXIT_DISCONNECTED` (75). A refused connection means sgtent answered but nothing listens on the port, which only lasts once the server has exited with 2, so that message adds a pointer to `rs bump-wm`. `wacli tui` runs the TUI as a child process and treats only that code as "restart": it waits for a keypress or 10 minutes, whichever comes first, and re-runs. A server that is still unreachable makes the new run exit `75` too, so an unattended window retries every 10 minutes until it gets back in. Any other exit code falls through to `pause-if-error`, which holds the window open so the failure can be read. Restarting re-runs `get_entries`, so messages missed while the socket was dead come back.
 
 The TUI does not reconnect in place. Its whole view is built from one `get_entries` snapshot plus the live stream, so a reconnect would have to reconcile the two; a restart gets the same result for free.
 
@@ -156,6 +156,7 @@ ssh sgtent jq -c 'select(.event=="*events.Message")' app/wacli/server/events/mon
 ```
 ansible-playbook -i ansible/inventory.yaml ansible/playbooks/04b_deploy_prod/main.yaml --tags push-server
 ansible-playbook -i ansible/inventory.yaml ansible/playbooks/04c_deploy_local/main.yaml --tags push-notifier
+rs bump-wm                                 # bump whatsmeow, commit, deploy the server, restart the notifier
 python scripts/print-sgtent-qr.py          # re-pair WhatsApp
 wacli send <chat_jid> 'text'               # send one message; "-" reads stdin
 wacli changes 5h                           # edits and deletions in the last 5h, at most 7d
@@ -165,4 +166,4 @@ tail -f /tmp/rlocal/wacli/wacli.log        # TUI event log
 ssh sgtent tail -f app/wacli/server/events/$(date +%a | tr A-Z a-z).jsonl   # server event log
 ```
 
-The prod playbook ends by running `wait_for_wa_connected.py` against `LISTEN_ADDR`, so a deploy fails loudly if the server comes back up without a working WhatsApp link. `wacli-server.service` sets `RestartPreventExitStatus=2`, which is the exit code the server uses for a permanent WhatsApp failure — the kind that needs re-pairing rather than a restart.
+The prod playbook ends by running `wait_for_wa_connected.py` against `LISTEN_ADDR`, so a deploy fails loudly if the server comes back up without a working WhatsApp link. `wacli-server.service` sets `RestartPreventExitStatus=2`, which is the exit code the server uses for a permanent WhatsApp failure — the kind a restart cannot fix. The common one is `Client outdated (405)`: WhatsApp no longer accepts the client version baked into whatsmeow, and `rs bump-wm` (`scripts/rscripts/bump-wm`) is the fix. A logged-out device needs re-pairing instead.

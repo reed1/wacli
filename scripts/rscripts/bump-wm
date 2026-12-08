@@ -1,0 +1,37 @@
+#!/bin/bash
+# Bump whatsmeow, commit, deploy the server and reconnect the local notifier.
+# The fix for WhatsApp refusing the server with "Client outdated (405)".
+
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+if ! git diff --quiet HEAD -- server/go.mod server/go.sum; then
+    echo "server/go.mod or server/go.sum already has uncommitted changes; commit or discard them first" >&2
+    exit 1
+fi
+
+whatsmeow_version() {
+    go list -m go.mau.fi/whatsmeow | cut -d' ' -f2
+}
+
+cd server
+before=$(whatsmeow_version)
+go get -u go.mau.fi/whatsmeow
+go mod tidy
+after=$(whatsmeow_version)
+
+if [[ "$before" == "$after" ]]; then
+    git checkout -- go.mod go.sum
+    echo "whatsmeow is already at the latest version ($after); nothing to deploy"
+    exit 0
+fi
+
+go build -o /dev/null .
+cd ..
+
+echo "whatsmeow $before -> $after"
+git commit -m "Bump whatsmeow to $after" -- server/go.mod server/go.sum
+pt push prod server
+systemctl --user restart wacli-notifier
+echo "Notifier restarted; press a key in the TUI to reconnect"

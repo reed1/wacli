@@ -8,7 +8,8 @@ import pyperclip
 import pytest
 from PIL import Image
 
-from tui.app import EXIT_DISCONNECTED, VIM_VIEW_PATH, WaCLIApp
+from tui import app as app_module
+from tui.app import EXIT_DISCONNECTED, SERVER_DOWN_HINT, VIM_VIEW_PATH, WaCLIApp
 from tui.models import Call, Message
 from tui.utils import RUNTIME_DIR
 from tui.widgets import (
@@ -409,7 +410,12 @@ async def test_yank_image_puts_png_data_on_the_clipboard(stub_server, monkeypatc
         await wait_until(lambda: bool(commands))
 
     assert commands[0] == [
-        "xclip", "-selection", "clipboard", "-t", "image/png", "-i",
+        "xclip",
+        "-selection",
+        "clipboard",
+        "-t",
+        "image/png",
+        "-i",
     ]
     assert local.read_bytes() == stub_server.media[filename]
     assert menu_calls == [b"Copy image\nCopy text"]
@@ -451,10 +457,13 @@ async def test_yank_image_reuses_the_cached_download(stub_server, monkeypatch):
     assert all(cmd["action"] != "get_media" for cmd in stub_server.commands)
 
 
-@pytest.mark.parametrize("selection,returncode,expected", [
-    ("Copy text", 0, ["a caption"]),
-    ("", 1, []),
-])
+@pytest.mark.parametrize(
+    "selection,returncode,expected",
+    [
+        ("Copy text", 0, ["a caption"]),
+        ("", 1, []),
+    ],
+)
 async def test_yank_image_text_or_cancel(stub_server, monkeypatch, selection, returncode, expected):
     image_entry(stub_server, "yank-choice.png", "a caption")
     menu_calls = stub_copy_menu(monkeypatch, selection, returncode)
@@ -561,6 +570,17 @@ async def test_disconnect_exits_for_restart(stub_server):
         await wait_until(lambda: len(app.entries) == 3)
         stub_server.drop_clients()
         await wait_until(lambda: app.return_code == EXIT_DISCONNECTED)
+
+
+async def test_refused_connection_points_at_bumping_whatsmeow(monkeypatch):
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        refused_addr = unused.getsockname()
+    monkeypatch.setattr(app_module, "SERVER_ADDR", refused_addr)
+    app = WaCLIApp()
+    async with app.run_test():
+        await wait_until(lambda: app.return_code == EXIT_DISCONNECTED)
+        assert SERVER_DOWN_HINT in app._exit_renderables[0]
 
 
 async def test_compose_send_targets_chat_pinned_when_box_opened(stub_server):

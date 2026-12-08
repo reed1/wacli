@@ -26,6 +26,10 @@ from shared.connection import SERVER_ADDR, enable_keepalive
 
 CLIPBOARD_IMAGE_PATH = RUNTIME_DIR / "clipboard_send.png"
 VIM_VIEW_PATH = RUNTIME_DIR / "message.txt"
+SERVER_DOWN_HINT = (
+    "The wacli server is not running. whatsmeow is probably outdated"
+    " (WhatsApp answers 405 Client outdated): run `rs bump-wm`"
+)
 from tui.widgets import (
     ComposeInput,
     ComposeQuote,
@@ -339,6 +343,14 @@ class WaCLIApp(App):
         # stale snapshot. Quit and let `wacli tui` offer a restart.
         try:
             await self.stream_events()
+        except ConnectionRefusedError as error:
+            # Refused means the host is up but nothing listens: the server exited and
+            # systemd left it down, which it does only after a permanent WhatsApp failure.
+            log(f"stream_events: refused: {error}")
+            self.exit(
+                return_code=EXIT_DISCONNECTED,
+                message=f"Disconnected: {error}\n{SERVER_DOWN_HINT}",
+            )
         except OSError as error:
             log(f"stream_events: disconnected: {error}")
             self.exit(return_code=EXIT_DISCONNECTED, message=f"Disconnected: {error}")
@@ -519,7 +531,11 @@ class WaCLIApp(App):
     async def pick_and_copy_message(self, entry: Message) -> None:
         try:
             proc = await asyncio.create_subprocess_exec(
-                "rofi", "-dmenu", "-i", "-p", "Copy",
+                "rofi",
+                "-dmenu",
+                "-i",
+                "-p",
+                "Copy",
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
